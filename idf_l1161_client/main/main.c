@@ -225,7 +225,7 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg) {
             g_gp_a = (buf[13] & 0x01);
             g_gp_b = (buf[13] & 0x02);
             g_gp_updated = true;
-            ESP_LOGI(TAG, "HID dpad=%u A=%d B=%d raw12=0x%02X raw13=0x%02X",
+            ESP_LOGD(TAG, "HID dpad=%u A=%d B=%d raw12=0x%02X raw13=0x%02X",
                      g_gp_dpad, g_gp_a ? 1 : 0, g_gp_b ? 1 : 0, buf[12], buf[13]);
         }
         return 0;
