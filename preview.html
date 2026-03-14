@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Snake — 게임 미리보기</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      min-height: 100vh;
+      background: #1a1a1a;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 1rem;
+      padding: 1rem;
+      font-family: system-ui, sans-serif;
+      color: #ccc;
+    }
+    h1 {
+      font-size: 1rem;
+      font-weight: 600;
+    }
+    .frame {
+      border: 3px solid #444;
+      border-radius: 8px;
+      padding: 8px;
+      background: #222;
+      box-shadow: 0 0 0 1px #333;
+    }
+    canvas {
+      display: block;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+    }
+    .hint {
+      font-size: 0.75rem;
+      opacity: 0.7;
+    }
+  </style>
+</head>
+<body>
+  <h1>Snake — 게임 미리보기</h1>
+  <div class="frame">
+    <canvas id="c" width="240" height="320"></canvas>
+  </div>
+  <p class="hint">방향키로 이동 · 스페이스로 일시정지</p>
+
+  <script>
+(function() {
+  const LCD_W = 240, LCD_H = 320;
+  const CELL_SIZE = 8;
+  const HUD_BAR_H = 32;
+  const GRID_OFFSET_Y = HUD_BAR_H;
+  const COLS = LCD_W / CELL_SIZE;
+  const ROWS = (LCD_H - GRID_OFFSET_Y) / CELL_SIZE;
+
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+
+  let snake = [{ x: 15, y: 18 }, { x: 14, y: 18 }, { x: 13, y: 18 }, { x: 12, y: 18 }];
+  let dir = { x: 1, y: 0 };
+  let pendingDir = { x: 1, y: 0 };
+  let food = { x: 10, y: 10 };
+  let score = 0;
+  let level = 1;
+  let fruitsEaten = 0;
+  let obstacles = [];
+  let stepMs = 140;
+  let lastStep = 0;
+  let paused = false;
+  let gameOver = false;
+
+  const colors = {
+    black: '#000000',
+    white: '#ffffff',
+    green: '#00ff00',
+    greenDim: '#00c000',
+    red: '#e00',
+    gray: '#4a4a4a',
+    grayBar: '#2a3a4a',
+    barLine: '#3a5a6a',
+    darkRock: '#318631',
+    midRock: '#4a494a',
+    shadowRock: '#210421',
+    fence: '#4a4a4a',
+    appleStem: '#008000',
+    num: '#ffffff',
+    label: '#80c0e0'
+  };
+
+  function drawRect(x, y, w, h, color) {
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, w, h);
+  }
+
+  function drawHud() {
+    drawRect(0, 0, LCD_W, HUD_BAR_H, colors.grayBar);
+    ctx.strokeStyle = colors.barLine;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, HUD_BAR_H - 0.5);
+    ctx.lineTo(LCD_W, HUD_BAR_H - 0.5);
+    ctx.stroke();
+
+    ctx.fillStyle = colors.label;
+    ctx.font = '8px monospace';
+    ctx.fillText('SCORE', 6, 14);
+    ctx.fillText('LEVEL', (LCD_W - 40) / 2, 14);
+
+    ctx.fillStyle = colors.num;
+    ctx.font = '16px monospace';
+    ctx.fillText(String(score), 6, 28);
+    const lw = ctx.measureText(String(level)).width;
+    ctx.fillText(String(level), (LCD_W - lw) / 2, 28);
+  }
+
+  function drawFence() {
+    const g = colors.fence;
+    drawRect(0, GRID_OFFSET_Y, LCD_W, 2, g);
+    drawRect(0, LCD_H - 2, LCD_W, 2, g);
+    drawRect(0, GRID_OFFSET_Y, 2, LCD_H - GRID_OFFSET_Y, g);
+    drawRect(LCD_W - 2, GRID_OFFSET_Y, 2, LCD_H - GRID_OFFSET_Y, g);
+  }
+
+  function drawObstacleBlock(gx, gy) {
+    const px = gx * CELL_SIZE;
+    const py = gy * CELL_SIZE + GRID_OFFSET_Y;
+    const size = 16;
+    const blob = [
+      0x07E0, 0x0FF0, 0x1FF8, 0x3FFC, 0x3FFC, 0x7FFE, 0x7FFE, 0x7FFE,
+      0x7FFE, 0x7FFE, 0x3FFC, 0x3FFC, 0x1FF8, 0x0FF0, 0x07E0, 0x0180
+    ];
+    for (let row = 0; row < size; row++) {
+      let bits = blob[row];
+      for (let col = 0; col < size; col++) {
+        if (bits & (1 << (size - 1 - col))) {
+          let c = colors.darkRock;
+          if (row >= 2 && row <= 6 && col >= 4 && col <= 10) c = colors.midRock;
+          if (row >= 10 && col >= 10) c = colors.shadowRock;
+          drawRect(px + col, py + row, 1, 1, c);
+        }
+      }
+    }
+  }
+
+  function drawSnake() {
+    snake.forEach((seg, i) => {
+      const px = seg.x * CELL_SIZE;
+      const py = seg.y * CELL_SIZE + GRID_OFFSET_Y;
+      const isHead = i === 0;
+      const col = isHead ? colors.green : colors.greenDim;
+      drawRect(px, py, CELL_SIZE, CELL_SIZE, col);
+      if (isHead) {
+        const ex1 = dir.x === 1 ? 4 : dir.x === -1 ? 3 : 3;
+        const ey1 = dir.y === 1 ? 4 : dir.y === -1 ? 3 : 3;
+        const ex2 = dir.x === 1 ? 4 : dir.x === -1 ? 3 : 4;
+        const ey2 = dir.y === 1 ? 4 : dir.y === -1 ? 4 : 4;
+        drawRect(px + ex1, py + ey1, 2, 2, colors.white);
+        drawRect(px + ex2, py + ey2, 2, 2, colors.white);
+        drawRect(px + ex1 + 1, py + ey1 + 1, 1, 1, colors.black);
+        drawRect(px + ex2 + 1, py + ey2 + 1, 1, 1, colors.black);
+      }
+    });
+  }
+
+  function drawApple() {
+    const px = food.x * CELL_SIZE;
+    const py = food.y * CELL_SIZE + GRID_OFFSET_Y;
+    drawRect(px + 1, py + 2, 6, 5, colors.red);
+    drawRect(px + 3, py + 0, 2, 2, colors.appleStem);
+    drawRect(px + 2, py + 3, 1, 1, colors.white);
+  }
+
+  function obstacleContains(ox, oy, cx, cy) {
+    return cx >= ox && cx <= ox + 1 && cy >= oy && cy <= oy + 1;
+  }
+
+  function spawnFood() {
+    for (let t = 0; t < 50; t++) {
+      const x = Math.floor(Math.random() * COLS);
+      const y = Math.floor(Math.random() * ROWS);
+      let ok = true;
+      for (const s of snake) if (s.x === x && s.y === y) ok = false;
+      for (const o of obstacles) if (obstacleContains(o.x, o.y, x, y)) ok = false;
+      if (ok) { food.x = x; food.y = y; return; }
+    }
+  }
+
+  function addObstacle() {
+    for (let t = 0; t < 60; t++) {
+      const ox = Math.floor(Math.random() * (COLS - 1));
+      const oy = Math.floor(Math.random() * (ROWS - 1));
+      let ok = true;
+      for (let dy = 0; dy < 2 && ok; dy++)
+        for (let dx = 0; dx < 2 && ok; dx++) {
+          const cx = ox + dx, cy = oy + dy;
+          if (cx === food.x && cy === food.y) ok = false;
+          for (const s of snake) if (s.x === cx && s.y === cy) ok = false;
+          for (const o of obstacles) if (obstacleContains(o.x, o.y, cx, cy)) ok = false;
+        }
+      if (ok) { obstacles.push({ x: ox, y: oy }); return; }
+    }
+  }
+
+  function step() {
+    if (paused || gameOver) return;
+    const now = Date.now();
+    if (now - lastStep < stepMs) return;
+
+    if (pendingDir.x !== -dir.x || pendingDir.y !== -dir.y) {
+      dir = { ...pendingDir };
+    }
+    const head = { x: snake[0].x + dir.x, y: snake[0].y + dir.y };
+
+    if (head.x < 0 || head.x >= COLS || head.y < 0 || head.y >= ROWS) {
+      gameOver = true;
+      return;
+    }
+    for (let i = 0; i < snake.length; i++) {
+      if (snake[i].x === head.x && snake[i].y === head.y) { gameOver = true; return; }
+    }
+    for (const o of obstacles) {
+      if (obstacleContains(o.x, o.y, head.x, head.y)) { gameOver = true; return; }
+    }
+
+    snake.unshift(head);
+    if (head.x === food.x && head.y === food.y) {
+      score++;
+      fruitsEaten++;
+      level = 1 + Math.floor(fruitsEaten / 2);
+      if (stepMs > 60) stepMs -= 4;
+      spawnFood();
+      if (score % 5 === 0) addObstacle();
+    } else {
+      snake.pop();
+    }
+    lastStep = now;
+  }
+
+  function draw() {
+    drawRect(0, 0, LCD_W, LCD_H, colors.black);
+    drawHud();
+    drawFence();
+    obstacles.forEach(o => drawObstacleBlock(o.x, o.y));
+    drawApple();
+    drawSnake();
+
+    if (gameOver) {
+      ctx.fillStyle = 'rgba(0,0,0,0.6)';
+      drawRect(0, 0, LCD_W, LCD_H, 'rgba(0,0,0,0.7)');
+      ctx.fillStyle = colors.white;
+      ctx.font = 'bold 24px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('GAME OVER', LCD_W / 2, 120);
+      ctx.font = '16px monospace';
+      ctx.fillText('SCORE ' + score, LCD_W / 2, 160);
+      ctx.fillText('LEVEL ' + level, LCD_W / 2, 182);
+      ctx.fillText('[ A ] : RETRY', LCD_W / 2, 220);
+      ctx.textAlign = 'left';
+    }
+    if (paused && !gameOver) {
+      ctx.fillStyle = 'rgba(0,0,0,0.5)';
+      ctx.fillRect(0, 0, LCD_W, LCD_H);
+      ctx.fillStyle = colors.white;
+      ctx.font = '16px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('PAUSED', LCD_W / 2, LCD_H / 2);
+      ctx.textAlign = 'left';
+    }
+  }
+
+  document.addEventListener('keydown', e => {
+    if (gameOver) {
+      if (e.code === 'KeyA' || e.code === 'Space') {
+        snake = [{ x: 15, y: 18 }, { x: 14, y: 18 }, { x: 13, y: 18 }, { x: 12, y: 18 }];
+        dir = pendingDir = { x: 1, y: 0 };
+        score = 0; level = 1; fruitsEaten = 0; stepMs = 140;
+        obstacles = [];
+        spawnFood();
+        gameOver = false;
+      }
+      return;
+    }
+    if (e.code === 'Space') { paused = !paused; e.preventDefault(); return; }
+    switch (e.code) {
+      case 'ArrowUp':    pendingDir = { x: 0, y: -1 }; e.preventDefault(); break;
+      case 'ArrowDown':  pendingDir = { x: 0, y: 1 };  e.preventDefault(); break;
+      case 'ArrowLeft':  pendingDir = { x: -1, y: 0 }; e.preventDefault(); break;
+      case 'ArrowRight': pendingDir = { x: 1, y: 0 };  e.preventDefault(); break;
+    }
+  });
+
+  spawnFood();
+  addObstacle();
+  addObstacle();
+
+  function loop() {
+    step();
+    draw();
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();
+  </script>
+</body>
+</html>

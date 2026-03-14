@@ -1,0 +1,29 @@
+# PlatformIO
+.pio/
+.vscode/
+
+# ESP-IDF
+idf_l1161_client/build/
+idf_l1161_client/managed_components/
+**/sdkconfig.old
+**/dependencies.lock
+
+# Build and Temp
+.DS_Store
+*.pyc
+node_modules/
+.gemini/
+
+# Sensitive Information (Best Practice)
+*secret.h
+*secrets.h
+config_local.h
+.env*
+*.pem
+*.key
+include/private.h
+include/auth.h
+
+# Hardware Logs/Artifacts
+*.log
+*.MOV
